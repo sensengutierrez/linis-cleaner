@@ -1,0 +1,77 @@
+name: Build & Release APK
+
+# Every push to main builds a signed APK and publishes it as GitHub Release "app-v<versionCode>".
+# The app's built-in updater (Updater.kt) looks for the highest app-vN and offers it to users.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Install Android build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aapt dalvik-exchange apksigner zipalign android-sdk-platform-23
+
+      - name: Restore signing key
+        env:
+          KS_B64: ${{ secrets.LINIS_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "::error::Missing secret LINIS_KEYSTORE_B64. Updates must always be signed with the same key."
+            exit 1
+          fi
+          echo "$KS_B64" | base64 -d > android/release.keystore
+
+      - name: Build signed APK
+        env:
+          CI: "true"
+          KEYSTORE: release.keystore
+          KS_PASS: ${{ secrets.LINIS_KS_PASS }}
+          KEY_ALIAS: ${{ secrets.LINIS_KEY_ALIAS }}
+        run: |
+          # versionCode always goes up: 10 + workflow run number (v1.2 on phones is 3, v1.3 is 4).
+          CODE=$((10 + GITHUB_RUN_NUMBER))
+          BASE=$(grep -o 'android:versionName="[^"]*"' android/app/AndroidManifest.xml | cut -d'"' -f2)
+          NAME="$BASE.$CODE"
+          echo "CODE=$CODE" >> "$GITHUB_ENV"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+          VERSION_CODE=$CODE VERSION_NAME=$NAME ./android/build.sh
+          mkdir -p dist
+          cp android/build/linis-cleaner.apk dist/linis-cleaner.apk
+          (cd dist && sha256sum linis-cleaner.apk > linis-cleaner.apk.sha256)
+          rm -f android/release.keystore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linis-cleaner-${{ env.NAME }}
+          path: dist/*
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git log -1 --pretty=%B > notes.txt
+          gh release create "app-v$CODE" dist/linis-cleaner.apk dist/linis-cleaner.apk.sha256 \
+            --title "Linis v$NAME" --notes-file notes.txt --target "$GITHUB_SHA"

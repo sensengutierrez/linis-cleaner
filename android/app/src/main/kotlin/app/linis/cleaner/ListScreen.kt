@@ -1,0 +1,353 @@
+package app.linis.cleaner
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.media.ThumbnailUtils
+import android.provider.MediaStore
+import android.util.LruCache
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+sealed class Row {
+    class Header(val title: String, val sub: String, val group: DupGroup) : Row()
+    class Item(val item: FileItem, val group: DupGroup?, val first: Boolean) : Row()
+}
+
+object Thumbs {
+    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 10).toInt()) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val pool = Executors.newFixedThreadPool(3)
+
+    fun bind(act: MainActivity, item: FileItem, g: GlyphView) {
+        g.tag = item.path
+        g.bitmap = cache.get(item.path)
+        if (g.bitmap != null || item.isDir) return
+        if (item.cat != Cat.IMAGES && item.cat != Cat.VIDEOS && item.cat != Cat.APKS) return
+        pool.execute {
+            if (g.tag != item.path) return@execute
+            val b = try { make(act, item) } catch (e: Throwable) { null } ?: return@execute
+            cache.put(item.path, b)
+            act.main.post { if (g.tag == item.path) g.bitmap = b }
+        }
+    }
+
+    private fun make(act: MainActivity, item: FileItem): Bitmap? = when (item.cat) {
+        Cat.IMAGES -> {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(item.path, o)
+            var s = 1
+            while (o.outWidth / (s * 2) >= 120 && o.outHeight / (s * 2) >= 120) s *= 2
+            BitmapFactory.decodeFile(item.path, BitmapFactory.Options().apply { inSampleSize = s })
+        }
+        Cat.VIDEOS -> ThumbnailUtils.createVideoThumbnail(item.path, MediaStore.Images.Thumbnails.MINI_KIND)
+        Cat.APKS -> {
+            val pm = act.packageManager
+            val info = pm.getPackageArchiveInfo(item.path, 0)
+            val ai = info?.applicationInfo
+            if (ai == null) null else {
+                ai.sourceDir = item.path; ai.publicSourceDir = item.path
+                val d = ai.loadIcon(pm)
+                if (d is BitmapDrawable) d.bitmap else {
+                    val bmp = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+                    d.setBounds(0, 0, 144, 144); d.draw(Canvas(bmp)); bmp
+                }
+            }
+        }
+        else -> null
+    }
+}
+
+class ListScreen(
+    act: MainActivity,
+    private val title: String,
+    private val note: String?,
+    private val rows: MutableList<Row>,
+    private val emptyText: String,
+    private val allowMove: Boolean = false,
+) : Screen(act) {
+    private val moveBtn = act.secondaryButton("Move to folder")
+    private val ctx = act
+    private val subText = ctx.text("", 13f, C.MUTED)
+    private val selAll = ctx.text("Select all", 14f, C.ACCENT, SANS_MED)
+    private val delBtn = ctx.dangerButton("Delete")
+    private val list = ListView(ctx)
+    private val empty = ctx.vbox()
+    private val adapter = Adapter()
+    private val dateFmt = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+
+    override val view: View
+
+    companion object {
+        fun junk(act: MainActivity, kind: JunkKind): ListScreen {
+            val items = act.result!!.junk.filter { it.junk == kind }
+            // Real photos/videos/documents are never pre-selected for deletion.
+            items.forEach { it.selected = it.preselect && (kind == JunkKind.THUMBS || kind == JunkKind.EMPTY || it.cat !in PROTECTED) }
+            return ListScreen(act, kind.title, kind.desc,
+                items.map { Row.Item(it, null, false) }.toMutableList(), "Nothing to clean here.")
+        }
+
+        val PROTECTED = setOf(Cat.IMAGES, Cat.VIDEOS, Cat.DOCS)
+
+        fun large(act: MainActivity): ListScreen {
+            val r = act.result!!
+            r.large.forEach { it.selected = false }
+            return ListScreen(act, "Large files", "Biggest files on your phone. Tap the picture to open a file before deciding.",
+                r.large.map { Row.Item(it, null, false) }.toMutableList(), "No files over 50 MB.", allowMove = true)
+        }
+
+        fun category(act: MainActivity, c: Cat): ListScreen {
+            val items = act.result!!.byCat(c)
+            items.forEach { it.selected = false }
+            return ListScreen(act, c.label, "Tick files to move them into a folder (to organize or keep them safe) or to delete them.",
+                items.map { Row.Item(it, null, false) }.toMutableList(), "Nothing here.", allowMove = true)
+        }
+
+        fun duplicates(act: MainActivity): ListScreen {
+            val r = act.result!!
+            val rows = ArrayList<Row>()
+            for (g in r.dups) {
+                g.items.forEachIndexed { i, f -> f.selected = i > 0 }
+                rows.add(Row.Header("${g.items.size} copies of ${g.items[0].name}", "${fmtSize(g.size)} each", g))
+                g.items.forEachIndexed { i, f -> rows.add(Row.Item(f, g, i == 0)) }
+            }
+            return ListScreen(act, "Duplicate files", "Same content, stored more than once. We kept the oldest copy in each group unselected so you never lose the original.",
+                rows, "No duplicates found. Nice!")
+        }
+    }
+
+    init {
+        val col = ctx.vbox().apply { setBackgroundColor(C.BG) }
+
+        // Top bar
+        val bar = ctx.hbox().apply { setPadding(ctx.dp(8), ctx.dp(10), ctx.dp(16), ctx.dp(8)) }
+        val back = GlyphView(ctx, "back", C.TEXT).apply {
+            bgAlpha = 0
+            background = ripple(rounded(0, ctx.dpf(20f)), ctx.dpf(20f))
+            isClickable = true
+            setOnClickListener { act.pop() }
+            contentDescription = "Back"
+        }
+        bar.addView(back, lp(ctx.dp(44), ctx.dp(44)))
+        val tt = ctx.vbox().apply { setPadding(ctx.dp(6), 0, 0, 0) }
+        tt.addView(ctx.text(title, 20f, C.TEXT, SANS_BOLD))
+        tt.addView(subText.margins(t = ctx.dp(4)))
+        bar.addView(tt, lp(0, WRAP, 1f))
+        selAll.setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
+        selAll.background = ripple(rounded(0x1A2EE6A8, ctx.dpf(16f)), ctx.dpf(16f))
+        selAll.setOnClickListener { toggleAll() }
+        bar.addView(selAll)
+        col.addView(bar, lp(MATCH, WRAP))
+
+        list.divider = null
+        list.selector = android.graphics.drawable.ColorDrawable(0)
+        list.isVerticalScrollBarEnabled = false
+        list.clipToPadding = false
+        list.setPadding(ctx.dp(16), 0, ctx.dp(16), ctx.dp(16))
+        if (note != null) {
+            val n = ctx.text(note, 13f, 0xFFB7C3E8.toInt()).apply {
+                setLineSpacing(0f, 1.25f)
+                background = rounded(0xFF1A2040.toInt(), ctx.dpf(16f))
+                setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
+            }
+            val wrap = FrameLayout(ctx).apply { setPadding(0, ctx.dp(4), 0, ctx.dp(12)); addView(n) }
+            list.addHeaderView(wrap, null, false)
+        }
+        list.adapter = adapter
+
+        val body = FrameLayout(ctx)
+        body.addView(list, FrameLayout.LayoutParams(MATCH, MATCH))
+        empty.setGravity(Gravity.CENTER)
+        empty.addView(GlyphView(ctx, "shield", C.ACCENT), lp(ctx.dp(72), ctx.dp(72)))
+        empty.addView(ctx.text("All clean!", 20f, C.TEXT, SANS_BOLD).margins(t = ctx.dp(16)))
+        empty.addView(ctx.text(emptyText, 14f, C.MUTED).apply { gravity = Gravity.CENTER }.margins(t = ctx.dp(6)))
+        body.addView(empty, FrameLayout.LayoutParams(MATCH, MATCH))
+        col.addView(body, lp(MATCH, 0, 1f))
+
+        val bottom = FrameLayout(ctx).apply {
+            setPadding(ctx.dp(16), ctx.dp(10), ctx.dp(16), ctx.dp(16))
+            setBackgroundColor(C.BG)
+        }
+        delBtn.setOnClickListener { deleteSelected() }
+        if (allowMove) {
+            val two = ctx.hbox()
+            moveBtn.setOnClickListener { moveSelected() }
+            two.addView(moveBtn, lp(0, WRAP, 1f).apply { rightMargin = ctx.dp(10) })
+            two.addView(delBtn, lp(0, WRAP, 1.4f))
+            bottom.addView(two, FrameLayout.LayoutParams(MATCH, WRAP))
+        } else bottom.addView(delBtn, FrameLayout.LayoutParams(MATCH, WRAP))
+        col.addView(bottom, lp(MATCH, WRAP))
+        view = col
+        refresh()
+    }
+
+    private fun items() = rows.filterIsInstance<Row.Item>().map { it.item }
+
+    private fun moveSelected() {
+        val sel = items().filter { it.selected && !it.isDir }
+        act.pickFolderAndMove(sel) { moves ->
+            for (i in rows.indices) {
+                val r = rows[i]
+                if (r is Row.Item) { val to = moves[r.item.path]; if (to != null) rows[i] = Row.Item(r.item.moved(to), r.group, r.first) }
+            }
+            refresh()
+        }
+    }
+
+    private fun refresh() {
+        val all = items()
+        val sel = all.filter { it.selected }
+        subText.text = "${plural(all.size, "item")} • ${fmtSize(all.sumOf { it.size })}"
+        val itemRows = rows.filterIsInstance<Row.Item>()
+        val hasGroups = rows.any { it is Row.Header }
+        selAll.text = when {
+            hasGroups -> if (itemRows.all { it.item.selected == !it.first } || sel.size == all.size) "Clear" else "Select copies"
+            all.isNotEmpty() && sel.size == all.size -> "Clear"
+            else -> "Select all"
+        }
+        selAll.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+        if (sel.isEmpty()) {
+            delBtn.text = if (allowMove) "Delete" else "Select files to delete"; delBtn.alpha = 0.4f; delBtn.isEnabled = false
+            moveBtn.text = "Move to folder"; moveBtn.alpha = 0.4f; moveBtn.isEnabled = false
+        } else {
+            delBtn.text = if (allowMove) "Delete ${sel.size}" else "Delete ${sel.size} • ${fmtSize(sel.sumOf { it.size })}"; delBtn.alpha = 1f; delBtn.isEnabled = true
+            moveBtn.text = "Move ${sel.size}"; moveBtn.alpha = 1f; moveBtn.isEnabled = true
+        }
+        empty.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
+        list.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun toggleAll() {
+        val itemRows = rows.filterIsInstance<Row.Item>()
+        val hasGroups = rows.any { it is Row.Header }
+        val anySelected = itemRows.any { it.item.selected }
+        if (hasGroups) {
+            // For duplicates, "select" picks only the extra copies, always keeping one of each.
+            val onlyExtras = itemRows.all { it.item.selected == !it.first }
+            itemRows.forEach { it.item.selected = if (onlyExtras || (anySelected && itemRows.all { r -> r.item.selected })) false else !it.first }
+        } else {
+            val all = itemRows.all { it.item.selected }
+            itemRows.forEach { it.item.selected = !all }
+        }
+        refresh()
+    }
+
+    private fun deleteSelected() {
+        val sel = items().filter { it.selected }
+        var warning: String? = null
+        val groups = rows.filterIsInstance<Row.Header>().map { it.group }
+        val wipedGroups = groups.count { g -> g.items.isNotEmpty() && g.items.all { it.selected } }
+        if (wipedGroups > 0) warning = "You selected every copy in ${plural(wipedGroups, "group")}. Those files will be gone completely."
+        if (sel.any { it.cat == Cat.DOCS || it.cat == Cat.IMAGES || it.cat == Cat.VIDEOS } && rows.none { it is Row.Header } && title != "Junk files") {
+            warning = (warning?.plus("\n\n") ?: "") + "Some selected files are photos, videos or documents. Make sure you have a backup."
+        }
+        act.confirmDelete(sel, warning) { ok ->
+            rows.removeAll { it is Row.Item && it.item.path in ok }
+            // Drop duplicate groups that no longer have 2+ copies
+            val keep = ArrayList<Row>()
+            val byGroup = rows.filterIsInstance<Row.Item>().groupingBy { r -> r.group }.eachCount()
+            for (r in rows) {
+                when (r) {
+                    is Row.Header -> if ((byGroup[r.group] ?: 0) >= 2) keep.add(r)
+                    is Row.Item -> if (r.group == null || (byGroup[r.group] ?: 0) >= 2) keep.add(r)
+                }
+            }
+            rows.clear(); rows.addAll(keep)
+            refresh()
+        }
+    }
+
+    private inner class Adapter : BaseAdapter() {
+        override fun getCount() = rows.size
+        override fun getItem(p: Int) = rows[p]
+        override fun getItemId(p: Int) = p.toLong()
+        override fun getViewTypeCount() = 2
+        override fun getItemViewType(p: Int) = if (rows[p] is Row.Header) 0 else 1
+
+        override fun getView(p: Int, convert: View?, parent: ViewGroup): View {
+            val r = rows[p]
+            return if (r is Row.Header) header(r, convert) else item(r as Row.Item, convert, p)
+        }
+
+        private fun header(r: Row.Header, convert: View?): View {
+            val v = (convert as? LinearLayout) ?: ctx.vbox().apply {
+                setPadding(ctx.dp(4), ctx.dp(18), ctx.dp(4), ctx.dp(8))
+                addView(ctx.text("", 14f, C.TEXT, SANS_BOLD).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
+                addView(ctx.text("", 12f, C.MUTED).margins(t = ctx.dp(3)))
+            }
+            (v.getChildAt(0) as TextView).text = r.title
+            (v.getChildAt(1) as TextView).text = r.sub
+            return v
+        }
+
+        private inner class Holder(val outer: View, val root: LinearLayout, val check: CheckDot, val glyph: GlyphView,
+                                   val name: TextView, val sub: TextView, val size: TextView, val tag: TextView)
+
+        private fun item(r: Row.Item, convert: View?, pos: Int): View {
+            val h = (convert?.tag as? Holder) ?: run {
+                val root = ctx.hbox().apply { setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(14), ctx.dp(10)) }
+                val check = CheckDot(ctx)
+                root.addView(check, lp(ctx.dp(26), ctx.dp(26)))
+                val g = GlyphView(ctx, "other", C.MUTED)
+                root.addView(g, lp(ctx.dp(48), ctx.dp(48)).apply { leftMargin = ctx.dp(12) })
+                val tx = ctx.vbox().apply { setPadding(ctx.dp(12), 0, ctx.dp(8), 0) }
+                val nameRow = ctx.hbox()
+                val name = ctx.text("", 14.5f, C.TEXT, SANS_MED).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }
+                nameRow.addView(name, lp(0, WRAP, 1f))
+                val tag = ctx.chip("Original", C.ACCENT)
+                nameRow.addView(tag, lp(WRAP, WRAP).apply { leftMargin = ctx.dp(6) })
+                tx.addView(nameRow, lp(MATCH, WRAP))
+                val sub = ctx.text("", 12f, C.MUTED).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.START }
+                tx.addView(sub, lp(MATCH, WRAP).apply { topMargin = ctx.dp(4) })
+                root.addView(tx, lp(0, WRAP, 1f))
+                val size = ctx.text("", 13.5f, C.TEXT, SANS_BOLD)
+                root.addView(size)
+                val outer = FrameLayout(ctx).apply { setPadding(0, 0, 0, ctx.dp(8)); addView(root, FrameLayout.LayoutParams(MATCH, WRAP)) }
+                val wrap = Holder(outer, root, check, g, name, sub, size, tag)
+                outer.tag = wrap
+                wrap
+            }
+            val f = r.item
+            val inGroup = r.group != null
+            h.root.background = rounded(if (f.selected) 0xFF1B2A3A.toInt() else C.SURFACE, ctx.dpf(16f),
+                if (f.selected) 0xFF2A5A5A.toInt() else C.STROKE, ctx.dp(1))
+            h.check.checked = f.selected
+            h.glyph.kind = if (f.isDir) "folder" else glyphFor(f.cat)
+            h.glyph.tint = if (f.isDir) C.WARN else f.cat.color
+            Thumbs.bind(act, f, h.glyph)
+            h.glyph.invalidate()
+            h.name.text = if (f.isDir) f.name + "/" else f.name
+            val where = act.relPath(f.file)
+            h.sub.text = when {
+                f.note.isNotEmpty() -> "${f.note} • $where"
+                inGroup -> "$where • ${dateFmt.format(Date(f.modified))}"
+                else -> "$where • ${dateFmt.format(Date(f.modified))}"
+            }
+            h.size.text = if (f.isDir) "" else fmtSize(f.size)
+            h.size.visibility = if (inGroup) View.GONE else View.VISIBLE
+            h.tag.visibility = if (inGroup && r.first) View.VISIBLE else View.GONE
+            h.root.setOnClickListener {
+                f.selected = !f.selected
+                h.check.animate().scaleX(1.15f).scaleY(1.15f).setDuration(80).withEndAction {
+                    h.check.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+                }.start()
+                refresh()
+            }
+            h.glyph.setOnClickListener { act.openFile(f) }
+            return h.outer
+        }
+    }
+}

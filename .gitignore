@@ -1,0 +1,6 @@
+android/build/
+android/.gradle/
+android/.kotlin/
+*.keystore
+*.jks
+*.class
