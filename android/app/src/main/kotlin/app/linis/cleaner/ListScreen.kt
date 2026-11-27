@@ -79,6 +79,7 @@ class ListScreen(
     private val rows: MutableList<Row>,
     private val emptyText: String,
     private val allowMove: Boolean = false,
+    private val isJunk: Boolean = false,
 ) : Screen(act) {
     private val moveBtn = act.secondaryButton("Move to folder")
     private val ctx = act
@@ -100,8 +101,9 @@ class ListScreen(
             val items = act.result!!.junk.filter { it.junk == kind }
             // Real photos/videos/documents are never pre-selected for deletion.
             items.forEach { it.selected = it.preselect && (kind == JunkKind.THUMBS || kind == JunkKind.EMPTY || it.cat !in PROTECTED) }
-            return ListScreen(act, kind.title, kind.desc,
-                items.map { Row.Item(it, null, false) }.toMutableList(), "Nothing to clean here.")
+            val tip = if (items.any { it.cat == Cat.IMAGES || it.cat == Cat.VIDEOS }) " Want to keep a picture? Tap Save to move it to a folder instead of deleting it." else ""
+            return ListScreen(act, kind.title, kind.desc + tip,
+                items.map { Row.Item(it, null, false) }.toMutableList(), "Nothing to clean here.", allowMove = true, isJunk = true)
         }
 
         val PROTECTED = setOf(Cat.IMAGES, Cat.VIDEOS, Cat.DOCS)
@@ -200,9 +202,17 @@ class ListScreen(
 
     private fun items() = rows.filterIsInstance<Row.Item>().map { it.item }
 
-    private fun moveSelected() {
-        val sel = items().filter { it.selected && !it.isDir }
+    private fun moveSelected() = moveItems(items().filter { it.selected && !it.isDir })
+
+    /** Move files out (e.g. save pictures found in junk). Moved junk leaves the junk list. */
+    private fun moveItems(sel: List<FileItem>) {
         act.pickFolderAndMove(sel) { moves ->
+            if (isJunk) {
+                rows.removeAll { it is Row.Item && it.item.path in moves }
+                act.result?.let { r -> r.junk.removeAll { j -> moves.values.any { it.path == j.path } } }
+                refresh()
+                return@pickFolderAndMove
+            }
             for (i in rows.indices) {
                 val r = rows[i]
                 if (r is Row.Item) { val to = moves[r.item.path]; if (to != null) rows[i] = Row.Item(r.item.moved(to), r.group, r.first) }
@@ -374,7 +384,7 @@ class ListScreen(
         }
 
         private inner class Holder(val outer: View, val root: LinearLayout, val check: CheckDot, val glyph: GlyphView,
-                                   val name: TextView, val sub: TextView, val size: TextView, val tag: TextView)
+                                   val name: TextView, val sub: TextView, val size: TextView, val tag: TextView, val save: TextView)
 
         private fun item(r: Row.Item, convert: View?, pos: Int): View {
             val h = (convert?.tag as? Holder) ?: run {
@@ -393,10 +403,18 @@ class ListScreen(
                 val sub = ctx.text("", 12f, C.MUTED).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.START }
                 tx.addView(sub, lp(MATCH, WRAP).apply { topMargin = ctx.dp(4) })
                 root.addView(tx, lp(0, WRAP, 1f))
+                val right = ctx.vbox().apply { setGravity(Gravity.END or Gravity.CENTER_VERTICAL) }
                 val size = ctx.text("", 13.5f, C.TEXT, SANS_BOLD)
-                root.addView(size)
+                right.addView(size)
+                val save = ctx.text("Save", 12.5f, 0xFF06131A.toInt(), SANS_BOLD).apply {
+                    background = ripple(gradient(ctx.dpf(12f), C.ACCENT, 0xFF22C4E0.toInt()), ctx.dpf(12f))
+                    setPadding(ctx.dp(12), ctx.dp(6), ctx.dp(12), ctx.dp(6))
+                    contentDescription = "Move this file to a folder"
+                }
+                right.addView(save, lp(WRAP, WRAP).apply { topMargin = ctx.dp(6) })
+                root.addView(right)
                 val outer = FrameLayout(ctx).apply { setPadding(0, 0, 0, ctx.dp(8)); addView(root, FrameLayout.LayoutParams(MATCH, WRAP)) }
-                val wrap = Holder(outer, root, check, g, name, sub, size, tag)
+                val wrap = Holder(outer, root, check, g, name, sub, size, tag, save)
                 outer.tag = wrap
                 wrap
             }
@@ -426,6 +444,9 @@ class ListScreen(
                 refresh()
             }
             h.glyph.setOnClickListener { act.openFile(f) }
+            val canSave = isJunk && !f.isDir && (f.cat == Cat.IMAGES || f.cat == Cat.VIDEOS || f.cat == Cat.DOCS || f.cat == Cat.AUDIO)
+            h.save.visibility = if (canSave) View.VISIBLE else View.GONE
+            h.save.setOnClickListener { moveItems(listOf(f)) }
             return h.outer
         }
     }
