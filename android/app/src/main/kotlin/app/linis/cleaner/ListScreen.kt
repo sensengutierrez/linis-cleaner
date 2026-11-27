@@ -23,6 +23,8 @@ import java.util.concurrent.Executors
 sealed class Row {
     class Header(val title: String, val sub: String, val group: DupGroup) : Row()
     class Item(val item: FileItem, val group: DupGroup?, val first: Boolean) : Row()
+    /** Collapsible folder header: shows where files come from (e.g. WhatsApp). */
+    class Folder(val dir: String, val label: String, val sub: String, val items: List<Item>, val expanded: Boolean) : Row()
 }
 
 object Thumbs {
@@ -86,6 +88,9 @@ class ListScreen(
     private val list = ListView(ctx)
     private val empty = ctx.vbox()
     private val adapter = Adapter()
+    private val display = ArrayList<Row>()
+    private val expanded = HashMap<String, Boolean>()
+    private val byFolder = rows.none { it is Row.Header }
     private val dateFmt = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 
     override val view: View
@@ -129,7 +134,7 @@ class ListScreen(
     }
 
     init {
-        val col = ctx.vbox().apply { setBackgroundColor(C.BG) }
+        val col = ctx.vbox()
 
         // Top bar
         val bar = ctx.hbox().apply { setPadding(ctx.dp(8), ctx.dp(10), ctx.dp(16), ctx.dp(8)) }
@@ -159,7 +164,7 @@ class ListScreen(
         if (note != null) {
             val n = ctx.text(note, 13f, 0xFFB7C3E8.toInt()).apply {
                 setLineSpacing(0f, 1.25f)
-                background = rounded(0xFF1A2040.toInt(), ctx.dpf(16f))
+                background = Theme.note(ctx, ctx.dpf(16f))
                 setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
             }
             val wrap = FrameLayout(ctx).apply { setPadding(0, ctx.dp(4), 0, ctx.dp(12)); addView(n) }
@@ -178,7 +183,7 @@ class ListScreen(
 
         val bottom = FrameLayout(ctx).apply {
             setPadding(ctx.dp(16), ctx.dp(10), ctx.dp(16), ctx.dp(16))
-            setBackgroundColor(C.BG)
+            setBackgroundColor(Theme.scrim)
         }
         delBtn.setOnClickListener { deleteSelected() }
         if (allowMove) {
@@ -227,7 +232,29 @@ class ListScreen(
         }
         empty.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
         list.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+        buildDisplay()
         adapter.notifyDataSetChanged()
+    }
+
+    private fun buildDisplay() {
+        display.clear()
+        if (!byFolder) { display.addAll(rows); return }
+        val groups = LinkedHashMap<String, MutableList<Row.Item>>()
+        for (r in rows) if (r is Row.Item) groups.getOrPut(r.item.file.parent ?: "") { ArrayList() }.add(r)
+        val sorted = groups.entries.sortedByDescending { e -> e.value.sumOf { it.item.size } }
+        val collapseByDefault = sorted.size > 1 && rows.size > 25
+        for ((dir, items) in sorted) {
+            val open = expanded[dir] ?: !collapseByDefault
+            val f = java.io.File(dir)
+            val app = act.appFor(f)
+            val rel = act.relPath(java.io.File(f, "x"))
+            val label = if (app != null) "$app • ${f.name}" else f.name.ifEmpty { "Internal storage" }
+            val sel = items.count { it.item.selected }
+            val sub = "$rel\n${plural(items.size, "file")} • ${fmtSize(items.sumOf { it.item.size })}" +
+                (if (sel > 0) " • $sel selected" else "")
+            display.add(Row.Folder(dir, label, sub, items, open))
+            if (open) display.addAll(items)
+        }
     }
 
     private fun toggleAll() {
@@ -248,13 +275,24 @@ class ListScreen(
     private fun deleteSelected() {
         val sel = items().filter { it.selected }
         var warning: String? = null
+        // Show exactly which folders/apps the files come from before deleting.
+        val perFolder = sel.groupBy { it.file.parent ?: "" }.entries.sortedByDescending { it.value.size }
+        val inList = items().groupBy { it.file.parent ?: "" }
+        val lines = perFolder.take(6).map { (dir, list) ->
+            val f = java.io.File(dir)
+            val name = act.appFor(f)?.let { "$it • ${f.name}" } ?: f.name.ifEmpty { "Internal storage" }
+            val all = list.size == (inList[dir]?.size ?: -1) && list.size > 1
+            "• $name: ${list.size}" + (if (all) " (all files here)" else "")
+        }
+        val from = "From these folders:\n" + lines.joinToString("\n") + (if (perFolder.size > 6) "\n• …and ${perFolder.size - 6} more folders" else "")
         val groups = rows.filterIsInstance<Row.Header>().map { it.group }
         val wipedGroups = groups.count { g -> g.items.isNotEmpty() && g.items.all { it.selected } }
         if (wipedGroups > 0) warning = "You selected every copy in ${plural(wipedGroups, "group")}. Those files will be gone completely."
         if (sel.any { it.cat == Cat.DOCS || it.cat == Cat.IMAGES || it.cat == Cat.VIDEOS } && rows.none { it is Row.Header } && title != "Junk files") {
             warning = (warning?.plus("\n\n") ?: "") + "Some selected files are photos, videos or documents. Make sure you have a backup."
         }
-        act.confirmDelete(sel, warning) { ok ->
+        warning = if (warning == null) from else "$from\n\n⚠ $warning"
+        act.confirmDelete(sel, warning, warnPrefix = false) { ok ->
             rows.removeAll { it is Row.Item && it.item.path in ok }
             // Drop duplicate groups that no longer have 2+ copies
             val keep = ArrayList<Row>()
@@ -263,6 +301,7 @@ class ListScreen(
                 when (r) {
                     is Row.Header -> if ((byGroup[r.group] ?: 0) >= 2) keep.add(r)
                     is Row.Item -> if (r.group == null || (byGroup[r.group] ?: 0) >= 2) keep.add(r)
+                    is Row.Folder -> {}
                 }
             }
             rows.clear(); rows.addAll(keep)
@@ -271,15 +310,56 @@ class ListScreen(
     }
 
     private inner class Adapter : BaseAdapter() {
-        override fun getCount() = rows.size
-        override fun getItem(p: Int) = rows[p]
+        override fun getCount() = display.size
+        override fun getItem(p: Int) = display[p]
         override fun getItemId(p: Int) = p.toLong()
-        override fun getViewTypeCount() = 2
-        override fun getItemViewType(p: Int) = if (rows[p] is Row.Header) 0 else 1
+        override fun getViewTypeCount() = 3
+        override fun getItemViewType(p: Int) = when (display[p]) { is Row.Header -> 0; is Row.Item -> 1; else -> 2 }
 
         override fun getView(p: Int, convert: View?, parent: ViewGroup): View {
-            val r = rows[p]
-            return if (r is Row.Header) header(r, convert) else item(r as Row.Item, convert, p)
+            return when (val r = display[p]) {
+                is Row.Header -> header(r, convert)
+                is Row.Item -> item(r, convert, p)
+                is Row.Folder -> folder(r, convert)
+            }
+        }
+
+        private inner class FolderHolder(val outer: View, val card: LinearLayout, val arrow: GlyphView, val glyph: GlyphView,
+                                         val title: TextView, val sub: TextView, val check: CheckDot)
+
+        private fun folder(r: Row.Folder, convert: View?): View {
+            val h = (convert?.tag as? FolderHolder) ?: run {
+                val card = ctx.hbox().apply { setPadding(ctx.dp(8), ctx.dp(12), ctx.dp(12), ctx.dp(12)) }
+                val arrow = GlyphView(ctx, "chev", C.TEXT).apply { bgAlpha = 0 }
+                card.addView(arrow, lp(ctx.dp(26), ctx.dp(26)))
+                val g = GlyphView(ctx, "folder", C.WARN)
+                card.addView(g, lp(ctx.dp(42), ctx.dp(42)).apply { leftMargin = ctx.dp(4) })
+                val tx = ctx.vbox().apply { setPadding(ctx.dp(12), 0, ctx.dp(8), 0) }
+                val title = ctx.text("", 15f, C.TEXT, SANS_BOLD).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+                val sub = ctx.text("", 12f, C.MUTED).apply { maxLines = 2; setLineSpacing(0f, 1.15f) }
+                tx.addView(title, lp(MATCH, WRAP)); tx.addView(sub, lp(MATCH, WRAP).apply { topMargin = ctx.dp(3) })
+                card.addView(tx, lp(0, WRAP, 1f))
+                val check = CheckDot(ctx).apply { contentDescription = "Select all in this folder" }
+                val checkWrap = FrameLayout(ctx).apply { setPadding(ctx.dp(8), ctx.dp(8), 0, ctx.dp(8)); addView(check, FrameLayout.LayoutParams(ctx.dp(26), ctx.dp(26))) }
+                card.addView(checkWrap)
+                val outer = FrameLayout(ctx).apply { setPadding(0, ctx.dp(4), 0, ctx.dp(8)); addView(card, FrameLayout.LayoutParams(MATCH, WRAP)) }
+                FolderHolder(outer, card, arrow, g, title, sub, check).also { outer.tag = it }
+            }
+            val allSel = r.items.isNotEmpty() && r.items.all { it.item.selected }
+            h.card.background = ripple(Theme.surface(ctx, ctx.dpf(16f)), ctx.dpf(16f))
+            h.arrow.rotation = if (r.expanded) 90f else 0f
+            h.title.text = r.label
+            h.sub.text = r.sub
+            h.check.checked = allSel
+            h.card.setOnClickListener {
+                expanded[r.dir] = !r.expanded
+                refresh()
+            }
+            (h.check.parent as View).setOnClickListener {
+                r.items.forEach { it.item.selected = !allSel }
+                refresh()
+            }
+            return h.outer
         }
 
         private fun header(r: Row.Header, convert: View?): View {
@@ -322,15 +402,14 @@ class ListScreen(
             }
             val f = r.item
             val inGroup = r.group != null
-            h.root.background = rounded(if (f.selected) 0xFF1B2A3A.toInt() else C.SURFACE, ctx.dpf(16f),
-                if (f.selected) 0xFF2A5A5A.toInt() else C.STROKE, ctx.dp(1))
+            h.root.background = Theme.surface(ctx, ctx.dpf(16f), f.selected)
             h.check.checked = f.selected
             h.glyph.kind = if (f.isDir) "folder" else glyphFor(f.cat)
             h.glyph.tint = if (f.isDir) C.WARN else f.cat.color
             Thumbs.bind(act, f, h.glyph)
             h.glyph.invalidate()
             h.name.text = if (f.isDir) f.name + "/" else f.name
-            val where = act.relPath(f.file)
+            val where = act.relPath(f.file).let { p -> act.appFor(f.file.parentFile ?: f.file)?.let { "$it • $p" } ?: p }
             h.sub.text = when {
                 f.note.isNotEmpty() -> "${f.note} • $where"
                 inGroup -> "$where • ${dateFmt.format(Date(f.modified))}"

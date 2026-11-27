@@ -226,6 +226,20 @@ class GlyphView(ctx: Context, var kind: String, var tint: Int) : View(ctx) {
                 c.drawLine(w * 0.44f, h * 0.36f, w * 0.58f, h * 0.5f, p)
                 c.drawLine(w * 0.58f, h * 0.5f, w * 0.44f, h * 0.64f, p)
             }
+            "plus" -> {
+                c.drawLine(w * 0.5f, h * 0.32f, w * 0.5f, h * 0.68f, p)
+                c.drawLine(w * 0.32f, h * 0.5f, w * 0.68f, h * 0.5f, p)
+            }
+            "gear" -> {
+                c.drawCircle(w * 0.5f, h * 0.5f, w * 0.17f, p)
+                for (i in 0 until 8) {
+                    val a = Math.PI * i / 4
+                    val cx = w * 0.5f; val cy = h * 0.5f
+                    c.drawLine(cx + (w * 0.2f * Math.cos(a)).toFloat(), cy + (h * 0.2f * Math.sin(a)).toFloat(),
+                        cx + (w * 0.27f * Math.cos(a)).toFloat(), cy + (h * 0.27f * Math.sin(a)).toFloat(), p)
+                }
+                p.style = Paint.Style.FILL; c.drawCircle(w * 0.5f, h * 0.5f, w * 0.06f, p)
+            }
             "shield" -> {
                 path.moveTo(w * 0.5f, t); path.lineTo(r, t + h * 0.08f); path.lineTo(r, h * 0.5f)
                 path.quadTo(r, btm - h * 0.04f, w * 0.5f, btm); path.quadTo(l, btm - h * 0.04f, l, h * 0.5f)

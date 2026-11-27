@@ -85,7 +85,8 @@ fun View.pressable(): View {
 }
 
 fun Context.card(): LinearLayout = vbox().apply {
-    background = rounded(C.SURFACE, dpf(22f), C.STROKE, dp(1))
+    background = Theme.surface(this@card, dpf(22f))
+    Theme.decorate(this, dpf(22f))
     setPadding(dp(18), dp(18), dp(18), dp(18))
 }
 

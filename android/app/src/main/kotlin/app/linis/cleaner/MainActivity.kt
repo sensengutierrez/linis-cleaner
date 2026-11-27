@@ -31,12 +31,14 @@ abstract class Screen(val act: MainActivity) {
 }
 
 class MainActivity : Activity() {
+    companion object { const val REQ_PHOTO = 42 }
     lateinit var root: FrameLayout
     private val stack = ArrayList<Screen>()
     val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     lateinit var home: HomeScreen
 
+    lateinit var bgView: BgView
     var result: ScanResult? = null
     var scanner: Scanner? = null
     var progress: Progress? = null
@@ -52,10 +54,19 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         // Lets "open file" hand a plain file:// link to viewer apps (no support library available).
         StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
-        window.statusBarColor = C.BG
-        window.navigationBarColor = C.BG
-        root = FrameLayout(this).apply { setBackgroundColor(C.BG) }
-        setContentView(root)
+        Theme.load(this)
+        // Draw the background behind the status & navigation bars; content keeps clear of them.
+        window.statusBarColor = 0x33000000
+        window.navigationBarColor = 0x55000000
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        val outer = FrameLayout(this).apply { setBackgroundColor(C.BG) }
+        bgView = BgView(this)
+        outer.addView(bgView, FrameLayout.LayoutParams(MATCH, MATCH))
+        root = FrameLayout(this).apply { fitsSystemWindows = true }
+        outer.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
+        setContentView(outer)
         home = HomeScreen(this)
         stack.add(home)
         root.addView(home.view)
@@ -94,6 +105,58 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (stack.last().onBack()) return
         if (stack.size > 1) pop() else super.onBackPressed()
+    }
+
+    // ---------- look & feel ----------
+    /** Rebuild screens after the box style / border changed (keeps the scan result). */
+    fun applyTheme() {
+        Theme.save(this)
+        bgView.invalidate()
+        val settings = stack.lastOrNull() as? SettingsScreen
+        val y = settings?.scrollY() ?: 0
+        root.removeAllViews(); stack.clear()
+        GlowBorder.reset()
+        home = HomeScreen(this); stack.add(home); root.addView(home.view); home.onShow()
+        if (settings != null) {
+            val s = SettingsScreen(this); stack.add(s)
+            home.view.visibility = View.GONE
+            root.addView(s.view); s.onShow(); s.restoreScroll(y)
+        }
+    }
+
+    fun pickBackgroundPhoto() {
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), REQ_PHOTO)
+        } catch (e: Exception) { toast("No gallery app found") }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        if (req != REQ_PHOTO || res != RESULT_OK) return
+        val uri = data?.data ?: return
+        worker.execute {
+            val ok = try { savePhoto(uri) } catch (e: Throwable) { false }
+            main.post {
+                if (ok) { Theme.bg = Theme.Bg.PHOTO; bgView.reload(); applyTheme() } else toast("Couldn't use that picture")
+            }
+        }
+    }
+
+    /** Copies the chosen picture (scaled down to screen size) into app storage. */
+    private fun savePhoto(uri: Uri): Boolean {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+        if (o.outWidth <= 0) return false
+        var sample = 1
+        while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= 1600) sample *= 2
+        val bmp = contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return false
+        val tmp = File(filesDir, "background.tmp")
+        tmp.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        return tmp.renameTo(Theme.photoFile(this))
     }
 
     // ---------- self-update (GitHub Releases) ----------
@@ -311,12 +374,12 @@ class MainActivity : Activity() {
     }
 
     // ---------- delete ----------
-    fun confirmDelete(items: List<FileItem>, warning: String?, done: (Set<String>) -> Unit) {
+    fun confirmDelete(items: List<FileItem>, warning: String?, warnPrefix: Boolean = true, done: (Set<String>) -> Unit) {
         if (items.isEmpty()) return
         val size = items.sumOf { it.size }
         val msg = StringBuilder()
         msg.append("${plural(items.size, "item")} (${fmtSize(size)}) will be permanently deleted from your phone. This can't be undone.")
-        if (warning != null) msg.append("\n\n⚠ ").append(warning)
+        if (warning != null) msg.append(if (warnPrefix) "\n\n⚠ " else "\n\n").append(warning)
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Delete ${plural(items.size, "item")}?")
             .setMessage(msg)
@@ -357,6 +420,28 @@ class MainActivity : Activity() {
     }
 
     fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    private val appCache = HashMap<String, String?>()
+
+    /** Which app a folder belongs to (WhatsApp, Camera, Telegram, or any app under Android/media/<package>). */
+    fun appFor(dir: File): String? {
+        val rel = relPath(File(dir, "x")).lowercase()
+        appCache[rel]?.let { return it }
+        val known = listOf("whatsapp business" to "WhatsApp Business", "whatsapp" to "WhatsApp", "telegram" to "Telegram",
+            "messenger" to "Messenger", "com.facebook.orca" to "Messenger", "facebook" to "Facebook", "instagram" to "Instagram",
+            "tiktok" to "TikTok", "musically" to "TikTok", "viber" to "Viber", "snapchat" to "Snapchat", "shopee" to "Shopee",
+            "lazada" to "Lazada", "gcash" to "GCash", "dcim/camera" to "Camera", "screenshots" to "Screenshots",
+            "screen recordings" to "Screen recorder", "bluetooth" to "Bluetooth", "download" to "Downloads", "recordings" to "Recorder")
+        var label: String? = null
+        val m = Regex("android/(media|data|obb)/([a-z0-9_.]+)").find(rel)
+        if (m != null) {
+            val pkg = m.groupValues[2]
+            label = try { packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString() } catch (e: Exception) { null }
+        }
+        if (label == null) label = known.firstOrNull { rel.contains(it.first) }?.second
+        appCache[rel] = label
+        return label
+    }
 
     fun relPath(f: File): String {
         val base = Environment.getExternalStorageDirectory().path

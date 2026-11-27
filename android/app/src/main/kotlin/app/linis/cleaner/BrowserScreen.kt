@@ -34,17 +34,17 @@ class BrowserScreen(
     private val dateFmt = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
     private val leftBtn = ctx.secondaryButton(if (picking) "New folder" else "Move")
     private val rightBtn = if (picking) ctx.primaryButton("Move here") else ctx.dangerButton("Delete")
-    private val bottom = ctx.hbox().apply { setPadding(ctx.dp(16), ctx.dp(10), ctx.dp(16), ctx.dp(16)); setBackgroundColor(C.BG) }
+    private val bottom = ctx.hbox().apply { setPadding(ctx.dp(16), ctx.dp(10), ctx.dp(16), ctx.dp(16)); setBackgroundColor(Theme.scrim) }
 
     override val view: View
 
     init {
-        val col = ctx.vbox().apply { setBackgroundColor(C.BG) }
+        val col = ctx.vbox()
         col.addView(top.view, lp(MATCH, WRAP))
         if (picking) {
             col.addView(ctx.text("Choose where to put ${plural(pickFor!!.size, "file")}. Open a folder, then tap Move here.", 13f, 0xFFB7C3E8.toInt()).apply {
                 setLineSpacing(0f, 1.25f)
-                background = rounded(0xFF1A2040.toInt(), ctx.dpf(16f))
+                background = Theme.note(ctx, ctx.dpf(16f))
                 setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
             }, lp(MATCH, WRAP).apply { leftMargin = ctx.dp(16); rightMargin = ctx.dp(16); bottomMargin = ctx.dp(8) })
         }
@@ -170,7 +170,7 @@ class BrowserScreen(
             sub.text = if (n == null) "Restricted" else plural(n, "item")
             val s = act.result?.folderSizes()?.get(f.path)
             size.text = if (s != null && s > 0) fmtSize(s) else ""
-            root.background = ripple(rounded(C.SURFACE, ctx.dpf(16f), C.STROKE, ctx.dp(1)), ctx.dpf(16f))
+            root.background = ripple(Theme.surface(ctx, ctx.dpf(16f)), ctx.dpf(16f))
             root.setOnClickListener { open(f) }
         }
 
@@ -184,13 +184,11 @@ class BrowserScreen(
             name.text = f.name
             sub.text = dateFmt.format(Date(f.modified))
             size.text = fmtSize(f.size)
-            root.background = rounded(if (f.selected) 0xFF1B2A3A.toInt() else C.SURFACE, ctx.dpf(16f),
-                if (f.selected) 0xFF2A5A5A.toInt() else C.STROKE, ctx.dp(1))
+            root.background = Theme.surface(ctx, ctx.dpf(16f), f.selected)
             root.setOnClickListener {
                 f.selected = !f.selected
                 check.checked = f.selected
-                root.background = rounded(if (f.selected) 0xFF1B2A3A.toInt() else C.SURFACE, ctx.dpf(16f),
-                    if (f.selected) 0xFF2A5A5A.toInt() else C.STROKE, ctx.dp(1))
+                root.background = Theme.surface(ctx, ctx.dpf(16f), f.selected)
                 updateBottom()
             }
         }

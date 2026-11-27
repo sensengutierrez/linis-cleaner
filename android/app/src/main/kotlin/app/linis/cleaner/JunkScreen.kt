@@ -13,7 +13,7 @@ class JunkScreen(act: MainActivity) : Screen(act) {
     override val view: View
 
     init {
-        val root = ctx.vbox().apply { setBackgroundColor(C.BG) }
+        val root = ctx.vbox()
         root.addView(top.view, lp(MATCH, WRAP))
         val sv = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(col) }
         root.addView(sv, lp(MATCH, 0, 1f))
@@ -28,7 +28,7 @@ class JunkScreen(act: MainActivity) : Screen(act) {
         top.sub.text = "${plural(r.junk.size, "item")} • ${fmtSize(r.junkSize)} • clean each group separately"
         col.addView(ctx.text("Your photos, videos and documents are never pre-selected here. Each group has its own Clean button, and you always confirm first.", 13f, 0xFFB7C3E8.toInt()).apply {
             setLineSpacing(0f, 1.25f)
-            background = rounded(0xFF1A2040.toInt(), ctx.dpf(16f))
+            background = Theme.note(ctx, ctx.dpf(16f))
             setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
         }, lp(MATCH, WRAP).apply { bottomMargin = ctx.dp(14) })
         for (k in JunkKind.values()) col.addView(card(k, r.junk.filter { it.junk == k }), lp(MATCH, WRAP).apply { bottomMargin = ctx.dp(12) })

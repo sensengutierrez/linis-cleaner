@@ -37,7 +37,12 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         titles.addView(ctx.text("Linis", 30f, C.TEXT, SANS_BOLD))
         titles.addView(ctx.text("Keep your phone light and fast", 14f, C.MUTED).margins(t = ctx.dp(4)))
         head.addView(titles, lp(0, WRAP, 1f))
-        head.addView(GlyphView(ctx, "shield", C.ACCENT), lp(ctx.dp(44), ctx.dp(44)))
+        head.addView(GlyphView(ctx, "gear", C.ACCENT).apply {
+            contentDescription = "Settings"
+            isClickable = true
+            setOnClickListener { act.push(SettingsScreen(act)) }
+            pressable()
+        }, lp(ctx.dp(46), ctx.dp(46)))
         col.addView(head, lp(MATCH, WRAP))
 
         // Update card (hidden until a newer release exists)
@@ -95,7 +100,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
         view = ScrollView(ctx).apply {
             isFillViewport = true; isVerticalScrollBarEnabled = false
-            setBackgroundColor(C.BG)
             addView(col)
         }
     }
@@ -229,7 +233,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private fun actionRow(glyph: String, color: Int, title: String, sub: String, size: Long, onTap: () -> Unit): View {
         val row = ctx.hbox().apply {
             setPadding(ctx.dp(12), ctx.dp(14), ctx.dp(8), ctx.dp(14))
-            background = ripple(rounded(C.SURFACE, ctx.dpf(16f)), ctx.dpf(16f))
+            background = ripple(rounded(0, ctx.dpf(16f)), ctx.dpf(16f))
             isClickable = true
             setOnClickListener { onTap() }
         }
@@ -246,7 +250,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private fun catRow(c: Cat, count: Int, size: Long, frac: Float): View {
         val row = ctx.hbox().apply {
             setPadding(ctx.dp(12), ctx.dp(12), ctx.dp(12), ctx.dp(12))
-            background = ripple(rounded(C.SURFACE, ctx.dpf(16f)), ctx.dpf(16f))
+            background = ripple(rounded(0, ctx.dpf(16f)), ctx.dpf(16f))
             isClickable = true
             setOnClickListener { if (count > 0) act.push(ListScreen.category(act, c)) }
         }
