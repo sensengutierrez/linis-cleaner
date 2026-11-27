@@ -17,8 +17,8 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     init {
         val root = ctx.vbox()
-        val top = TopBar(act, "Look & feel") { act.pop() }
-        top.sub.text = "Background, box style and border"
+        val top = TopBar(act, "Settings") { act.pop() }
+        top.sub.text = "Look & feel, sharing"
         root.addView(top.view, lp(MATCH, WRAP))
         val col = ctx.vbox().apply { setPadding(ctx.dp(16), ctx.dp(4), ctx.dp(16), ctx.dp(32)) }
         scroll.addView(col)
@@ -76,6 +76,37 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         row.addView(sw, lp(WRAP, WRAP).apply { leftMargin = ctx.dp(10) })
         bc.addView(row, lp(MATCH, WRAP))
         col.addView(bc, lp(MATCH, WRAP))
+
+        // ---- Share ----
+        col.addView(section("Share Linis"))
+        val share = ctx.card().apply { setGravity(Gravity.CENTER_HORIZONTAL) }
+        share.addView(ctx.text("Scan to download the latest version", 14f, C.TEXT, SANS_MED).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
+        share.addView(QrView(ctx), lp(ctx.dp(220), ctx.dp(220)).apply { topMargin = ctx.dp(14) })
+        share.addView(ctx.text(QrData.URL.removePrefix("https://"), 12f, C.MUTED).apply {
+            gravity = Gravity.CENTER; setTextIsSelectable(true)
+        }, lp(MATCH, WRAP).apply { topMargin = ctx.dp(12) })
+        val shareBtns = ctx.hbox()
+        val copy = ctx.secondaryButton("Copy link").apply {
+            setOnClickListener {
+                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Linis download link", QrData.URL))
+                act.toast("Link copied")
+            }
+        }
+        val send = ctx.primaryButton("Share").apply {
+            setOnClickListener {
+                val msg = "Linis Cleaner: fast storage cleaner for Android. Download the APK: ${QrData.URL}"
+                val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, msg)
+                act.startActivity(android.content.Intent.createChooser(i, "Share Linis"))
+            }
+        }
+        shareBtns.addView(copy, lp(0, WRAP, 1f).apply { rightMargin = ctx.dp(10) })
+        shareBtns.addView(send, lp(0, WRAP, 1f))
+        share.addView(shareBtns, lp(MATCH, WRAP).apply { topMargin = ctx.dp(14) })
+        share.addView(ctx.text("Your friend opens the link, downloads the APK and allows \"Install unknown apps\". After that, Linis updates itself.", 12f, C.MUTED)
+            .apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) }, lp(MATCH, WRAP).apply { topMargin = ctx.dp(12) })
+        col.addView(share, lp(MATCH, WRAP))
 
         col.addView(ctx.text("Reset to default look", 14f, C.MUTED, SANS_MED).apply {
             gravity = Gravity.CENTER

@@ -6,6 +6,13 @@
 
 A fast, friendly storage cleaner for Android (8.0+).
 
+## Download
+**[Download the latest APK](https://github.com/sensengutierrez/linis-cleaner/releases/latest/download/linis-cleaner.apk)** (Android 8.0+), or scan:
+
+<img src="docs/download-qr.png" width="180" alt="QR code to download Linis">
+
+After installing, Linis updates itself from this page.
+
 ## Features
 - **Storage overview**: animated ring showing used and free space per category
 - **Scan storage**: quick scan of internal storage with live progress

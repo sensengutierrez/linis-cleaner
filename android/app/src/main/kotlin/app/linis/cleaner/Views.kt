@@ -258,3 +258,21 @@ fun glyphFor(cat: Cat): String = when (cat) {
     Cat.IMAGES -> "image"; Cat.VIDEOS -> "video"; Cat.AUDIO -> "audio"; Cat.DOCS -> "doc"
     Cat.APKS -> "apk"; Cat.ARCHIVES -> "zip"; Cat.OTHER -> "other"
 }
+
+/** Draws the pre-generated download QR code (dark modules on a white card with quiet zone). */
+class QrView(ctx: android.content.Context) : View(ctx) {
+    private val p = Paint().apply { color = 0xFF0E1120.toInt(); isAntiAlias = false }
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    override fun onDraw(c: Canvas) {
+        val rows = QrData.ROWS
+        val n = rows.size
+        val w = width.toFloat()
+        c.drawRoundRect(0f, 0f, w, height.toFloat(), w * 0.06f, w * 0.06f, bg)
+        val cell = w / (n + 8) // 4-module quiet zone each side
+        val off = cell * 4
+        for (y in 0 until n) {
+            val r = rows[y]
+            for (x in 0 until n) if (r[x] == '1') c.drawRect(off + x * cell, off + y * cell, off + (x + 1) * cell + 0.5f, off + (y + 1) * cell + 0.5f, p)
+        }
+    }
+}
