@@ -1,6 +1,9 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins { kotlin("jvm") version "1.9.24" }
-repositories { mavenCentral() }
+repositories {
+    if (System.getenv("CI") != null) maven("https://maven-central.storage-download.googleapis.com/maven2/")
+    mavenCentral()
+}
 val androidJar = "/usr/lib/android-sdk/platforms/android-23/android.jar"
 sourceSets { main { kotlin.srcDir("app/src/main/kotlin"); java.srcDir("build/gen") } }
 dependencies {
