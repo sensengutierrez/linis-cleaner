@@ -18,7 +18,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     init {
         val root = ctx.vbox()
         val top = TopBar(act, "Settings") { act.pop() }
-        top.sub.text = "Look & feel, sharing"
+        top.sub.text = "Look & feel, sharing, apps"
         root.addView(top.view, lp(MATCH, WRAP))
         val col = ctx.vbox().apply { setPadding(ctx.dp(16), ctx.dp(4), ctx.dp(16), ctx.dp(32)) }
         scroll.addView(col)
@@ -108,6 +108,10 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             .apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) }, lp(MATCH, WRAP).apply { topMargin = ctx.dp(12) })
         col.addView(share, lp(MATCH, WRAP))
 
+        // ---- Our apps ----
+        col.addView(section("Our apps"))
+        for (app in OurApps.list) col.addView(appRow(app), lp(MATCH, WRAP).apply { bottomMargin = ctx.dp(10) })
+
         col.addView(ctx.text("Reset to default look", 14f, C.MUTED, SANS_MED).apply {
             gravity = Gravity.CENTER
             setPadding(0, ctx.dp(22), 0, ctx.dp(8))
@@ -162,6 +166,30 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         tx.addView(ctx.text(b.desc, 13f, if (b == Theme.Box.FROSTED) 0xFFE6EAFF.toInt() else C.MUTED).margins(t = ctx.dp(4)))
         row.addView(tx, lp(0, WRAP, 1f))
         row.addView(CheckDot(ctx).apply { checked = selected }, lp(ctx.dp(26), ctx.dp(26)))
+        return row
+    }
+
+    private fun appRow(app: OurApps.App): View {
+        val row = ctx.hbox().apply {
+            setGravity(Gravity.CENTER_VERTICAL)
+            setPadding(ctx.dp(14), ctx.dp(14), ctx.dp(14), ctx.dp(14))
+            background = Theme.surface(ctx, ctx.dpf(18f))
+        }
+        val logo = android.widget.ImageView(ctx).apply {
+            setImageResource(app.icon)
+            background = rounded(0xFF0E1120.toInt(), ctx.dpf(14f)); clipToOutline = true
+        }
+        row.addView(logo, lp(ctx.dp(52), ctx.dp(52)))
+        val tx = ctx.vbox()
+        tx.addView(ctx.text(app.name, 16f, C.TEXT, SANS_BOLD))
+        tx.addView(ctx.text(app.desc, 13f, C.MUTED).apply { setLineSpacing(0f, 1.15f) }.margins(t = ctx.dp(3)))
+        row.addView(tx, lp(0, WRAP, 1f).apply { leftMargin = ctx.dp(14); rightMargin = ctx.dp(10) })
+        val dl = ctx.primaryButton("Download").apply {
+            textSize = 14f
+            setPadding(ctx.dp(16), ctx.dp(10), ctx.dp(16), ctx.dp(10))
+            setOnClickListener { OurApps.download(act, app) }
+        }
+        row.addView(dl, lp(WRAP, WRAP))
         return row
     }
 }
