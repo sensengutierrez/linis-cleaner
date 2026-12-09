@@ -57,7 +57,12 @@ jobs:
           NAME="$BASE.$CODE"
           echo "CODE=$CODE" >> "$GITHUB_ENV"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
-          VERSION_CODE=$CODE VERSION_NAME=$NAME ./android/build.sh
+          # Retry: dependency downloads can be rate-limited (HTTP 429) for a while.
+          for i in 1 2 3; do
+            VERSION_CODE=$CODE VERSION_NAME=$NAME ./android/build.sh && break
+            if [ "$i" = 3 ]; then exit 1; fi
+            echo "Build attempt $i failed, retrying in 60s"; sleep 60
+          done
           mkdir -p dist
           cp android/build/linis-cleaner.apk dist/linis-cleaner.apk
           (cd dist && sha256sum linis-cleaner.apk > linis-cleaner.apk.sha256)
