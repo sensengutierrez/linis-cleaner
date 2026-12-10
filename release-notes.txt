@@ -1,0 +1,3 @@
+• Updates now open Android's own installer, so "Update now" works on more phones (including Xiaomi/Redmi/POCO).
+• Clearer messages if an update can't install.
+• Settings: "Our apps" list with one-tap Download.

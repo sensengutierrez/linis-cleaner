@@ -77,6 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git log -1 --pretty=%B > notes.txt
+          # Notes shown in the app's update card: release-notes.txt (written for users), else the commit subject.
+          if [ -s release-notes.txt ]; then cp release-notes.txt notes.txt; else git log -1 --pretty=%s > notes.txt; fi
           gh release create "app-v$CODE" dist/linis-cleaner.apk dist/linis-cleaner.apk.sha256 \
             --title "Linis v$NAME" --notes-file notes.txt --target "$GITHUB_SHA"
