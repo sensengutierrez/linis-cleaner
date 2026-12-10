@@ -70,9 +70,18 @@ object Updater {
                 }
             }
             if (apk == null) continue
-            best = UpdateInfo(code, tag, r.optString("name").ifEmpty { tag }, r.optString("body"), apk, size, sha)
+            best = UpdateInfo(code, tag, r.optString("name").ifEmpty { tag }, cleanNotes(r.optString("body")), apk, size, sha)
         }
         return best
+    }
+
+    /** Release notes for people: drops commit trailers, links and PR numbers. */
+    fun cleanNotes(raw: String): String {
+        val skip = Regex("^(Co-Authored-By|Claude-Session|Signed-off-by|Generated with|https?://)", RegexOption.IGNORE_CASE)
+        return raw.replace("\r", "").lines()
+            .map { it.trim().replace(Regex("\\s*\\(#\\d+\\)$"), "") }
+            .filter { !skip.containsMatchIn(it) && !it.startsWith("🤖") && !it.startsWith("<!--") }
+            .joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
     }
 
     private fun dir(ctx: Context): File = File(ctx.cacheDir, "updates").apply { mkdirs() }
@@ -150,6 +159,25 @@ object Updater {
     fun openInstallPermission(a: Activity) {
         try { a.startActivity(Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Uri.parse("package:${a.packageName}"))) }
         catch (e: Exception) { Toast.makeText(a, "Allow \"Install unknown apps\" for Linis in Settings", Toast.LENGTH_LONG).show() }
+    }
+
+    /**
+     * Opens Android's own installer screen for the APK. Called from the visible activity, so phones
+     * that block pop-ups from the background (MIUI/HyperOS, Android 14+) still show it.
+     */
+    fun openInstaller(a: Activity, file: File) {
+        @Suppress("DEPRECATION")
+        val i = Intent(Intent.ACTION_INSTALL_PACKAGE)
+            .setDataAndType(ApkProvider.uriFor(file), "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+            .putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, a.packageName)
+        try { a.startActivity(i) }
+        catch (e: android.content.ActivityNotFoundException) {
+            a.startActivity(Intent(Intent.ACTION_VIEW)
+                .setDataAndType(ApkProvider.uriFor(file), "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }
     }
 
     /** Streams the APK into a PackageInstaller session; Android then asks the user to confirm. */

@@ -204,11 +204,19 @@ class MainActivity : Activity() {
                 main.post { updateStatus = "Checking file…"; home.renderUpdate() }
                 err = Updater.verify(this, f, u)
                 if (err == null) {
-                    main.post { updateStatus = "Opening installer…"; home.renderUpdate() }
-                    Updater.install(this, f)
+                    main.post {
+                        updateStatus = "Opening installer…"; home.renderUpdate()
+                        try { Updater.openInstaller(this, f) }
+                        catch (e: Throwable) {
+                            // Last resort: the PackageInstaller session (worked on most phones before 1.8).
+                            try { Updater.install(this, f) }
+                            catch (e2: Throwable) { toast("Couldn't open the installer: ${e2.message ?: e2.javaClass.simpleName}") }
+                        }
+                    }
                 }
             } catch (e: Throwable) {
-                err = "Download stopped. Tap Update to resume."
+                err = if (e is java.io.IOException) "Download stopped. Tap Update to resume."
+                      else "Update failed: ${e.message ?: e.javaClass.simpleName}"
             }
             main.post {
                 updating = false

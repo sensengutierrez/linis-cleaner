@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.linis.cleaner"
     android:versionCode="4"
-    android:versionName="1.7">
+    android:versionName="1.8">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -31,5 +31,10 @@
             </intent-filter>
         </activity>
         <receiver android:name=".data.UpdateReceiver" android:exported="false" />
+        <provider
+            android:name=".data.ApkProvider"
+            android:authorities="app.linis.cleaner.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
